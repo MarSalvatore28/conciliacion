@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conciliación bancaria</title>
+<meta name="description" content="Cruza el extracto del banco con el mayor contable, encuentra lo que falta registrar y arma el estado de conciliación. Los archivos no salen de tu navegador.">
+<meta name="theme-color" content="#1f3b33">
+<link rel="icon" href="icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header class="cab">
+  <div class="envoltura">
+    <div class="marca">
+      <span class="sello" aria-hidden="true">⇄</span>
+      <div>
+        <h1>Conciliación bancaria</h1>
+        <p>Cruza el extracto del banco con el mayor contable y explica la diferencia entre los dos saldos.</p>
+      </div>
+    </div>
+    <p class="privado"><b>Tus archivos no salen de tu navegador.</b> Todo se calcula en esta página; no hay servidor que los reciba.</p>
+  </div>
+</header>
+
+<main class="envoltura">
+  <section class="hoja" id="subida" aria-labelledby="t1">
+    <div class="hoja-cab">
+      <h2 id="t1">1. Sube los dos archivos</h2>
+      <button class="boton claro" id="usarEjemplo">Usar el ejemplo</button>
+    </div>
+    <p class="ayuda">CSV o Excel. Las columnas se reconocen solas; si alguna quedó mal, cámbiala en la lista.</p>
+    <div class="dos">
+      <div class="archivo" id="cajaBanco" data-lado="banco">
+        <h3>Extracto del banco</h3>
+        <label class="soltar">
+          <input type="file" accept=".csv,.txt,.xlsx,.xls" hidden>
+          <span>Arrastra el archivo aquí o <u>elígelo</u></span>
+        </label>
+        <div class="detalle-archivo" hidden></div>
+      </div>
+      <div class="archivo" id="cajaLibro" data-lado="libro">
+        <h3>Mayor de la cuenta Bancos</h3>
+        <label class="soltar">
+          <input type="file" accept=".csv,.txt,.xlsx,.xls" hidden>
+          <span>Arrastra el archivo aquí o <u>elígelo</u></span>
+        </label>
+        <div class="detalle-archivo" hidden></div>
+      </div>
+    </div>
+    <div class="opciones">
+      <label>Tolerancia de fechas
+        <select id="dias"><option value="0">el mismo día</option><option value="1">1 día</option><option value="2">2 días</option>
+          <option value="3" selected>3 días</option><option value="5">5 días</option><option value="7">7 días</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="agrupar" checked> Juntar movimientos (un depósito = varios cobros)</label>
+      <button class="boton" id="conciliar" disabled>Conciliar</button>
+    </div>
+    <p class="error" id="error"></p>
+  </section>
+
+  <div id="resultado" hidden>
+    <section class="cifras" id="cifras" aria-label="Resumen"></section>
+
+    <section class="hoja" aria-labelledby="t2">
+      <div class="hoja-cab">
+        <h2 id="t2">2. Estado de conciliación</h2>
+        <div class="acciones">
+          <button class="boton claro" id="exportar">Descargar CSV</button>
+          <button class="boton claro" id="imprimir">Imprimir</button>
+        </div>
+      </div>
+      <div class="estado" id="estado"></div>
+      <div id="sugerencias"></div>
+    </section>
+
+    <section class="hoja" aria-labelledby="t3">
+      <h2 id="t3">3. Detalle</h2>
+      <div class="pestanas" role="tablist">
+        <button role="tab" data-p="banco" aria-selected="true">Pendientes del banco <span id="nBanco"></span></button>
+        <button role="tab" data-p="libro" aria-selected="false">Pendientes de libros <span id="nLibro"></span></button>
+        <button role="tab" data-p="pares" aria-selected="false">Conciliados <span id="nPares"></span></button>
+      </div>
+      <div id="detalle"></div>
+    </section>
+  </div>
+</main>
+
+<footer class="pie envoltura">
+  Hecho por <a href="https://marsalvatore28.github.io/MarSalvatore28/">Marlo Valle</a> · <a href="https://github.com/MarSalvatore28/conciliacion">Código</a>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
