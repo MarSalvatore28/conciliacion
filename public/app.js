@@ -34,9 +34,10 @@ const cargarLectorExcel = () => lectorExcel ??= Promise.race([
   new Promise((_, no) => setTimeout(() => no(new Error('tiempo')), 30000))
 ]).then(m => { lectorListo = true; return m; }, e => { lectorExcel = null; throw e; });
 
-async function leerArchivo(archivo, alEmpezarExcel) {
+async function leerArchivo(archivo, alEmpezarExcel, lado) {
   const nombre = archivo.name;
-  if (/\.pdf$/i.test(nombre)) throw new Error(`«${nombre}» es un PDF y no se puede leer como tabla. Descarga el extracto en Excel o CSV desde la banca en línea.`);
+  if (/\.pdf$/i.test(nombre)) throw new Error(`«${nombre}» es un PDF y no se puede leer como tabla. ${lado === 'libro'
+    ? 'Exporta el mayor en Excel o CSV desde el sistema contable.' : 'Descarga el extracto en Excel o CSV desde la banca en línea.'}`);
   if (!/\.(csv|txt|tsv|xlsx?)$/i.test(nombre) && archivo.type && !/text|csv|sheet|excel/.test(archivo.type)) {
     throw new Error(`«${nombre}» no parece una hoja de cálculo. Usa un archivo CSV, TXT o Excel exportado del banco o del sistema contable.`);
   }
@@ -171,7 +172,7 @@ function prepararCaja(caja) {
       estadoLectura(lado, 'Leyendo el Excel…');
     }, 150); };
     let listo = false;
-    try { cargar(lado, archivo.name, await leerArchivo(archivo, empezar)); listo = true; }
+    try { cargar(lado, archivo.name, await leerArchivo(archivo, empezar, lado)); listo = true; }
     catch (e) {
       if (caja.classList.contains('leyendo')) [textoZona.innerHTML, notaZona.innerHTML] = antes;
       mostrarError(lado, e.message || `No se pudo leer «${archivo.name}».`);
@@ -242,9 +243,11 @@ function pintarResultado() {
 
   $('#corte').textContent = resultado.corte ? `Corte al ${fechaLarga(resultado.corte)}` : '';
   if (resultado.sinSaldos) {
-    $('#titular').textContent = 'Faltan los saldos finales';
-    const faltan = datos.banco.saldo == null && datos.libro.saldo == null ? 'del banco y de libros' : datos.banco.saldo == null ? 'del banco' : 'de libros';
-    $('#bajada').textContent = `Sin el saldo final ${faltan} no se puede saber si cuadra. Escríbelo arriba, junto a cada archivo, y vuelve a conciliar.`;
+    const ambos = datos.banco.saldo == null && datos.libro.saldo == null;
+    $('#titular').textContent = ambos ? 'Faltan los saldos finales' : 'Falta un saldo final';
+    const faltan = ambos ? 'del banco y de libros' : datos.banco.saldo == null ? 'del banco' : 'de libros';
+    const donde = ambos ? 'Escríbelos arriba, junto a cada archivo' : `Escríbelo arriba, junto ${datos.banco.saldo == null ? 'al extracto' : 'al mayor'}`;
+    $('#bajada').textContent = `Sin el saldo final ${faltan} no se puede saber si cuadra. ${donde}, y vuelve a conciliar.`;
   } else if (cuadra) {
     $('#titular').innerHTML = 'Cuadra al centavo';
     const brecha = Math.abs(e.banco.saldo - e.libro.saldo);

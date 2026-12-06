@@ -50,24 +50,24 @@
 
     <div class="lados">
       <div class="archivo" id="cajaBanco" data-lado="banco">
-        <h2>Extracto del banco</h2>
+        <h2 id="tituloBanco">Extracto del banco</h2>
         <label class="soltar">
-          <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls">
+          <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls" aria-labelledby="tituloBanco textoBanco" aria-describedby="notaBanco">
           <svg class="hoja-icono" viewBox="0 0 32 40" aria-hidden="true"><path d="M1 1h21l9 9v29H1z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M22 1v9h9M7 18h18M7 24h18M7 30h11" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
-          <span class="soltar-texto"><span class="con-raton"><b>Arrastra el extracto aquí</b> o <u>elígelo en tu equipo</u></span><span class="con-dedo"><b>Toca para elegir el archivo</b></span></span>
-          <span class="soltar-nota">CSV, TXT o Excel</span>
+          <span class="soltar-texto" id="textoBanco"><span class="con-raton"><b>Arrastra el extracto aquí</b> o <u>elígelo en tu equipo</u></span><span class="con-dedo"><b>Toca para elegir el archivo</b></span></span>
+          <span class="soltar-nota" id="notaBanco">CSV, TXT o Excel</span>
         </label>
         <p class="sr" data-leyendo role="status"></p>
         <p class="error" data-error role="alert"></p>
         <div class="detalle-archivo" hidden></div>
       </div>
       <div class="archivo" id="cajaLibro" data-lado="libro">
-        <h2>Mayor de la cuenta Bancos</h2>
+        <h2 id="tituloLibro">Mayor de la cuenta Bancos</h2>
         <label class="soltar">
-          <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls">
+          <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls" aria-labelledby="tituloLibro textoLibro" aria-describedby="notaLibro">
           <svg class="hoja-icono" viewBox="0 0 32 40" aria-hidden="true"><path d="M1 1h21l9 9v29H1z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M22 1v9h9M7 18h18M7 24h18M7 30h11" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
-          <span class="soltar-texto"><span class="con-raton"><b>Arrastra el mayor aquí</b> o <u>elígelo en tu equipo</u></span><span class="con-dedo"><b>Toca para elegir el archivo</b></span></span>
-          <span class="soltar-nota">CSV, TXT o Excel</span>
+          <span class="soltar-texto" id="textoLibro"><span class="con-raton"><b>Arrastra el mayor aquí</b> o <u>elígelo en tu equipo</u></span><span class="con-dedo"><b>Toca para elegir el archivo</b></span></span>
+          <span class="soltar-nota" id="notaLibro">CSV, TXT o Excel</span>
         </label>
         <p class="sr" data-leyendo role="status"></p>
         <p class="error" data-error role="alert"></p>
