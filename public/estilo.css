@@ -1,14 +1,14 @@
 @font-face {
   font-family: "Archivo";
   src: url("fonts/archivo.woff2") format("woff2");
-  font-weight: 100 900;
-  font-stretch: 62% 125%;
+  font-weight: 400 900;
+  font-stretch: 78% 100%;
   font-display: swap;
 }
 @font-face {
   font-family: "Source Serif 4";
   src: url("fonts/source-serif-4.woff2") format("woff2");
-  font-weight: 200 900;
+  font-weight: 400 900;
   font-display: swap;
 }
 
