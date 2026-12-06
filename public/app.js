@@ -22,11 +22,19 @@ const CAMPOS = [
   ['monto', 'Monto con signo'], ['credito', 'Entradas (crédito / debe)'], ['debito', 'Salidas (débito / haber)'], ['saldo', 'Saldo']
 ];
 const datos = {banco: null, libro: null};
-let resultado = null, pestana = 'banco';
+let resultado = null, pestana = 'banco', puenteAbierto = false;
 
 // ---------------------------------------------------------------- carga de archivos
 
-async function leerArchivo(archivo) {
+// SheetJS se descarga solo la primera vez que llega un Excel; si falla, el siguiente intento vuelve a probar
+const LECTOR_EXCEL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
+let lectorExcel = null, lectorListo = false;
+const cargarLectorExcel = () => lectorExcel ??= Promise.race([
+  import(LECTOR_EXCEL),
+  new Promise((_, no) => setTimeout(() => no(new Error('tiempo')), 30000))
+]).then(m => { lectorListo = true; return m; }, e => { lectorExcel = null; throw e; });
+
+async function leerArchivo(archivo, alEmpezarExcel) {
   const nombre = archivo.name;
   if (/\.pdf$/i.test(nombre)) throw new Error(`«${nombre}» es un PDF y no se puede leer como tabla. Descarga el extracto en Excel o CSV desde la banca en línea.`);
   if (!/\.(csv|txt|tsv|xlsx?)$/i.test(nombre) && archivo.type && !/text|csv|sheet|excel/.test(archivo.type)) {
@@ -34,11 +42,20 @@ async function leerArchivo(archivo) {
   }
   if (/\.xlsx?$/i.test(nombre)) {
     // Excel: se carga la librería de SheetJS solo cuando hace falta
+    alEmpezarExcel?.();
     let XLSX;
-    try { XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs'); }
-    catch { throw new Error('Para leer Excel hace falta conexión a internet la primera vez. Vuelve a intentar con conexión o guarda el archivo como CSV.'); }
-    const libro = XLSX.read(await archivo.arrayBuffer(), {cellDates: false});
-    return XLSX.utils.sheet_to_csv(libro.Sheets[libro.SheetNames[0]], {FS: ';', rawNumbers: false});
+    try { XLSX = await cargarLectorExcel(); }
+    catch (e) {
+      throw new Error(e?.message === 'tiempo'
+        ? 'El lector de Excel está tardando demasiado en descargarse. Revisa la conexión y vuelve a intentar, o guarda el archivo como CSV.'
+        : 'Para leer Excel hace falta conexión a internet la primera vez. Vuelve a intentar con conexión o guarda el archivo como CSV.');
+    }
+    let libro;
+    try { libro = XLSX.read(await archivo.arrayBuffer(), {cellDates: false}); }
+    catch { throw new Error(`No se pudo abrir «${nombre}» como Excel. Si tiene contraseña, quítasela; si no, ábrelo y guárdalo de nuevo, o expórtalo como CSV.`); }
+    const hoja = libro.Sheets[libro.SheetNames[0]];
+    if (!hoja) throw new Error(`«${nombre}» no tiene hojas con datos.`);
+    return XLSX.utils.sheet_to_csv(hoja, {FS: ';', rawNumbers: false});
   }
   const bytes = await archivo.arrayBuffer();
   const utf8 = new TextDecoder('utf-8').decode(bytes);
@@ -111,6 +128,9 @@ function pintarArchivo(lado) {
     nota.classList.toggle('error', malo);
     marcarDesactualizado();
   };
+  entrada.onkeydown = e => {
+    if (e.key === 'Enter' && !$('#conciliar').disabled && !entrada.classList.contains('invalido')) { e.preventDefault(); ejecutar(); }
+  };
 }
 
 function revisarListo() {
@@ -130,12 +150,35 @@ function mostrarError(lado, texto) {
   p.textContent = texto;
 }
 
+function estadoLectura(lado, texto) {
+  cajaDe(lado).querySelector('[data-leyendo]').textContent = texto;
+}
+
 function prepararCaja(caja) {
   const lado = caja.dataset.lado, input = caja.querySelector('input[type=file]'), zona = caja.querySelector('.soltar');
+  const textoZona = zona.querySelector('.soltar-texto'), notaZona = zona.querySelector('.soltar-nota');
   const abrir = async archivo => {
+    if (caja.classList.contains('leyendo')) return;
     mostrarError(lado, '');
-    try { cargar(lado, archivo.name, await leerArchivo(archivo)); }
-    catch (e) { mostrarError(lado, e.message || `No se pudo leer «${archivo.name}».`); }
+    // Mientras se descarga o se lee el Excel, la zona lo dice; si tarda menos de un instante no parpadea
+    const antes = [textoZona.innerHTML, notaZona.innerHTML];
+    let reloj;
+    const empezar = () => { reloj = setTimeout(() => {
+      caja.classList.add('leyendo'); zona.setAttribute('aria-busy', 'true'); input.disabled = true;
+      textoZona.innerHTML = '<b>Leyendo el Excel…</b>';
+      notaZona.textContent = lectorListo ? `«${archivo.name}»` : 'La primera vez se descarga el lector de Excel; puede tardar unos segundos.';
+      estadoLectura(lado, 'Leyendo el Excel…');
+    }, 150); };
+    let listo = false;
+    try { cargar(lado, archivo.name, await leerArchivo(archivo, empezar)); listo = true; }
+    catch (e) {
+      if (caja.classList.contains('leyendo')) [textoZona.innerHTML, notaZona.innerHTML] = antes;
+      mostrarError(lado, e.message || `No se pudo leer «${archivo.name}».`);
+    } finally {
+      clearTimeout(reloj);
+      if (caja.classList.contains('leyendo')) estadoLectura(lado, listo ? `Listo: «${archivo.name}».` : '');
+      caja.classList.remove('leyendo'); zona.removeAttribute('aria-busy'); input.disabled = false;
+    }
   };
   input.onchange = () => { input.files[0] && abrir(input.files[0]); input.value = ''; };
   let capas = 0;
@@ -220,10 +263,8 @@ function pintarResultado() {
     fila('En tránsito en el banco', resultado.pendientesLibro.length) +
     fila('Diferencia sin explicar', resultado.sinSaldos ? 'sin saldos' : dinero(Math.abs(e.diferencia)), `total ${resultado.sinSaldos ? '' : cuadra ? 'bien' : 'mal'}`);
 
-  if (resultado.sinSaldos) {
-    $('#puente figcaption').textContent = 'De cada saldo al saldo conciliado';
-    $('#puenteLienzo').innerHTML = '<p class="puente-vacio">El puente se dibuja cuando estén los dos saldos finales.</p>';
-  } else dibujarPuente();
+  if (resultado.sinSaldos) pedirSaldos();
+  else dibujarPuente();
 
   pintarEstado();
 
@@ -290,6 +331,31 @@ function pintarEstado() {
 
 // ---------------------------------------------------------------- puente de saldos
 
+function pedirSaldos() {
+  // Sin los dos saldos no hay puente: en su lugar, qué falta, dónde encontrarlo y un atajo al campo
+  const faltan = ['banco', 'libro'].filter(l => datos[l].saldo == null);
+  const al = resultado.corte ? ` al ${fechaLarga(resultado.corte)}` : '';
+  const DONDE = {banco: `en el extracto, como saldo final${al}`, libro: `en el mayor de Bancos o en el balance de comprobación${al}`};
+  const NOMBRE = {banco: 'Saldo final según el banco', libro: 'Saldo final según libros'};
+  $('#puente figcaption').textContent = 'De cada saldo al saldo conciliado';
+  $('#puenteAlternar').hidden = true;
+  $('#puenteLienzo').innerHTML = `<div class="pide">
+    <p class="pide-titulo">${faltan.length === 2 ? 'Faltan los dos saldos finales' : 'Falta un saldo final'} para dibujar el puente</p>
+    <dl class="pide-lista">${['banco', 'libro'].map(l => `<div class="${faltan.includes(l) ? 'sin-saldo' : 'listo'}"><dt>${NOMBRE[l]}</dt><dd>${faltan.includes(l)
+      ? `<button type="button" class="enlace" data-ir="${l}">Escribir el saldo</button>` : dinero(datos[l].saldo)}</dd></div>`).join('')}</dl>
+    <ol class="pide-pasos">
+      ${faltan.map(l => `<li>Busca el ${NOMBRE[l].toLowerCase()} ${DONDE[l]}.</li>`).join('')}
+      <li>${faltan.length === 2 ? 'Escríbelos junto a cada archivo' : 'Escríbelo junto al archivo'} y ${matchMedia('(hover: none) and (pointer: coarse)').matches ? 'toca' : 'pulsa Enter o'} «Volver a conciliar».</li>
+    </ol>
+    <p class="pide-nota">Con los dos saldos, el puente muestra cómo cada uno llega al saldo conciliado y cuánto queda sin explicar.</p>
+  </div>`;
+  $$('[data-ir]', $('#puenteLienzo')).forEach(b => b.onclick = () => {
+    const campo = $(`#saldo-${b.dataset.ir}`);
+    campo.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center'});
+    campo.focus({preventScroll: true});
+  });
+}
+
 const SVG = 'http://www.w3.org/2000/svg';
 
 function pasosDelPuente() {
@@ -341,7 +407,10 @@ function dibujarPuente() {
   const dif = resultado.estado.diferencia;
   lienzo.innerHTML = '';
   const vertical = ancho >= 520;
-  const svg = vertical ? puenteVertical(pasos, ancho, base, hi, corte, dif) : puenteHorizontal(pasos, ancho, base, hi, corte, dif);
+  // En el celular, con diferencia, el puente arranca resumido: los saldos, lo conciliado y lo que falta; los ajustes se despliegan
+  const ajustes = pasos.filter(p => p.tipo === 'ajuste').length;
+  const plegable = !vertical && dif !== 0 && ajustes > 0, compacto = plegable && !puenteAbierto;
+  const svg = vertical ? puenteVertical(pasos, ancho, base, hi, corte, dif) : puenteHorizontal(compacto ? pasos.filter(p => p.tipo !== 'ajuste') : pasos, ancho, base, hi, corte, dif, compacto);
   svg.setAttribute('role', 'img');
   const e = resultado.estado;
   svg.setAttribute('aria-label', `Saldo del banco ${dinero(e.banco.saldo)}, conciliado ${dinero(e.banco.ajustado)}. Saldo de libros ${dinero(e.libro.saldo)}, conciliado ${dinero(e.libro.ajustado)}.` +
@@ -349,7 +418,11 @@ function dibujarPuente() {
   lienzo.append(svg);
   // Si la diferencia ocupa pocos píxeles en el puente, se dibuja aparte con su propia escala
   const pixeles = Math.abs(dif) / (hi - base) * (vertical ? ALTO_PLANO : ancho);
-  if (dif && pixeles < 16) lienzo.append(lupa(ancho));
+  if (dif && pixeles < 16 && !compacto) lienzo.append(lupa(ancho));
+  const alternar = $('#puenteAlternar');
+  alternar.hidden = !plegable;
+  alternar.setAttribute('aria-expanded', String(!compacto));
+  alternar.textContent = compacto ? `Ver los ${plural(ajustes, 'ajuste', 'ajustes')} paso a paso` : 'Ver solo los saldos';
   $('#puente figcaption').textContent = 'De cada saldo al saldo conciliado' + (corte ? '. El eje no empieza en cero.' : '');
 }
 
@@ -398,7 +471,7 @@ function puenteVertical(pasos, W, base, hi, corte, dif) {
   return svg;
 }
 
-function puenteHorizontal(pasos, W, base, hi, corte, dif) {
+function puenteHorizontal(pasos, W, base, hi, corte, dif, compacto = false) {
   // En pantallas angostas el mismo puente se gira: cada paso es una fila
   const filas = pasos.flatMap(p => p.tipo !== 'centro' ? [p]
     : p.banco === p.libro ? [{...p, valor: p.banco}]
@@ -421,7 +494,7 @@ function puenteHorizontal(pasos, W, base, hi, corte, dif) {
     svg.append(el('rect', {x: xa - (f.tipo === 'brecha' ? 2 : 0), y: yb, width: Math.max(f.tipo === 'brecha' ? 5 : 2, Math.abs(x(b) - x(a))), height: hb, class: clase}));
     if (corte && (f.tipo === 'saldo' || f.tipo === 'centro')) svg.append(el('path', {d: `M14 ${yb - 2} h5 l-4 ${hb + 4} h-5z`, class: 'corte'}));
     const sig = filas[i + 1];
-    if (sig && f.tipo !== 'brecha' && sig.tipo !== 'brecha') {
+    if (sig && !compacto && f.tipo !== 'brecha' && sig.tipo !== 'brecha') {
       const v = f.der ?? sig.izq;
       const xx = Math.round(x(v)) + .5;
       // La guía salta la línea de texto de la fila siguiente para no tapar las cifras
@@ -449,6 +522,8 @@ function lupa(W) {
   svg.append(el('text', {x: (x0 + x1) / 2, y: eje - 20, 'text-anchor': 'middle', class: 'valor brecha'}, `${dinero(alto.v - bajo.v)} sin explicar`));
   return svg;
 }
+
+$('#puenteAlternar').onclick = () => { puenteAbierto = !puenteAbierto; dibujarPuente(); };
 
 new ResizeObserver(() => { if (resultado && !resultado.sinSaldos && !$('#resultado').hidden) dibujarPuente(); }).observe($('#puenteLienzo'));
 
@@ -481,7 +556,7 @@ function pintarDetalle() {
   else {
     const movs = lista => lista.map(m => `<span class="mov"><span class="c-fecha">${fechaCorta(m.fecha).slice(0, 5)}</span> ${texto(m.descripcion)}${lista.length > 1 ? ` <span class="parcial">${monto(m.monto)}</span>` : ''}</span>`).join('');
     $('#detalle').innerHTML = !resultado.pares.length ? '<p class="vacio">Ningún movimiento se pudo cruzar. Revisa las columnas y la tolerancia de fechas.</p>'
-      : `<p class="ayuda">Cada línea es un cruce entre el extracto y el mayor. Los agrupados juntan varios movimientos de un lado.</p>
+      : `<p class="ayuda">${plural(resultado.pares.length, 'cruce reúne', 'cruces reúnen')} ${plural(resultado.resumen.conciliadosBanco, 'movimiento', 'movimientos')} del extracto con ${resultado.resumen.conciliadosLibro} del mayor. Cada línea es un cruce; los agrupados juntan varios movimientos de un lado.</p>
       <div class="tabla-envoltura"><table class="tabla pares">
       <thead><tr><th class="c-cruce">Cruce</th><th>En el banco</th><th>En libros</th><th class="num">Monto</th></tr></thead>
       <tbody>${resultado.pares.map(p => `<tr>
