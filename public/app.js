@@ -11,6 +11,11 @@ const fechaCorta = f => f.split('-').reverse().join('/');
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const fechaLarga = f => { const [a, m, d] = f.split('-').map(Number); return `${d} de ${MESES[m - 1]} de ${a}`; };
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+// Los bancos escriben en mayúsculas: el texto no se toca, solo se compone más chico y espaciado para que no grite ni se parta feo
+const texto = t => {
+  const limpio = esc(t), letras = String(t ?? '').replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  return letras.length >= 4 && letras === letras.toUpperCase() ? `<span class="mayus">${limpio}</span>` : limpio;
+};
 
 const CAMPOS = [
   ['fecha', 'Fecha'], ['descripcion', 'Descripción'], ['referencia', 'Referencia'],
@@ -75,16 +80,16 @@ function pintarArchivo(lado) {
   det.innerHTML = `
     <div class="saldo">
       <label for="${id}">Saldo final según ${lado === 'banco' ? 'el banco' : 'libros'}</label>
-      <input id="${id}" inputmode="decimal" autocomplete="off" data-saldo value="${d.saldo != null ? (d.saldo < 0 ? '-' : '') + cifra(d.saldo) : ''}" placeholder="Escribe el saldo">
-      <p class="nota" data-nota-saldo>${d.saldo == null ? 'El archivo no trae saldo. Escribe el saldo final del mes.' : d.saldoAuto ? 'Tomado de la última fila con saldo.' : 'Escrito a mano.'}</p>
+      <input id="${id}" inputmode="decimal" autocomplete="off" aria-describedby="${id}-nota" data-saldo value="${d.saldo != null ? (d.saldo < 0 ? '-' : '') + cifra(d.saldo) : ''}" placeholder="Escribe el saldo">
+      <p class="nota" id="${id}-nota" data-nota-saldo>${d.saldo == null ? 'El archivo no trae saldo. Escribe el saldo final del mes.' : d.saldoAuto ? 'Tomado de la última fila con saldo.' : 'Escrito a mano.'}</p>
     </div>
     <fieldset class="mapeo">
       <legend>Columnas reconocidas</legend>
-      ${CAMPOS.map(([k, t]) => `<label><span>${t}</span><select data-campo="${k}">${opciones(d.mapeo[k])}</select></label>`).join('')}
+      ${CAMPOS.map(([k, t]) => `<label><span title="${t}">${t}</span><select data-campo="${k}">${opciones(d.mapeo[k])}</select></label>`).join('')}
     </fieldset>
     ${aviso ? `<p class="error">${aviso}</p>` : ''}
     ${movimientos.length ? `<table class="vista"><caption>Primeros movimientos</caption><tbody>${movimientos.slice(0, 3).map(m =>
-      `<tr><td class="fecha">${fechaCorta(m.fecha)}</td><td class="desc">${esc(m.descripcion)}</td><td class="num">${monto(m.monto)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+      `<tr><td class="fecha">${fechaCorta(m.fecha)}</td><td class="desc">${texto(m.descripcion)}</td><td class="num">${monto(m.monto)}</td></tr>`).join('')}</tbody></table>` : ''}`;
 
   $$('select[data-campo]', det).forEach(s => s.onchange = () => {
     const v = s.value === '' ? undefined : Number(s.value);
@@ -215,8 +220,10 @@ function pintarResultado() {
     fila('En tránsito en el banco', resultado.pendientesLibro.length) +
     fila('Diferencia sin explicar', resultado.sinSaldos ? 'sin saldos' : dinero(Math.abs(e.diferencia)), `total ${resultado.sinSaldos ? '' : cuadra ? 'bien' : 'mal'}`);
 
-  $('#puente').hidden = resultado.sinSaldos;
-  if (!resultado.sinSaldos) dibujarPuente();
+  if (resultado.sinSaldos) {
+    $('#puente figcaption').textContent = 'De cada saldo al saldo conciliado';
+    $('#puenteLienzo').innerHTML = '<p class="puente-vacio">El puente se dibuja cuando estén los dos saldos finales.</p>';
+  } else dibujarPuente();
 
   pintarEstado();
 
@@ -226,8 +233,8 @@ function pintarResultado() {
       <thead><tr><th>Qué parece</th><th>En el banco</th><th>En libros</th><th class="num">Diferencia</th></tr></thead>
       <tbody>${resultado.sugerencias.map(s => `<tr>
         <td>${esc(s.texto)}</td>
-        <td><span class="cifra-linea">${monto(s.banco.monto)}</span> ${fechaCorta(s.banco.fecha)} · ${esc(s.banco.descripcion)}</td>
-        <td><span class="cifra-linea">${monto(s.libro.monto)}</span> ${fechaCorta(s.libro.fecha)} · ${esc(s.libro.descripcion)}</td>
+        <td><span class="cifra-linea">${monto(s.banco.monto)}</span> ${fechaCorta(s.banco.fecha)} · ${texto(s.banco.descripcion)}</td>
+        <td><span class="cifra-linea">${monto(s.libro.monto)}</span> ${fechaCorta(s.libro.fecha)} · ${texto(s.libro.descripcion)}</td>
         <td class="num">${monto(s.diferencia)}</td></tr>`).join('')}</tbody>
     </table></div></div>` : '';
 
@@ -244,7 +251,7 @@ function pintarResultado() {
 function pintarEstado() {
   const e = resultado.estado;
   $('#docFuente').textContent = `${resultado.corte ? `Al ${fechaLarga(resultado.corte)}. ` : ''}Extracto: ${datos.banco.nombre}. Mayor: ${datos.libro.nombre}.`;
-  const item = m => `${fechaCorta(m.fecha).slice(0, 5)} · ${esc(m.descripcion || m.referencia)}`;
+  const item = m => `<span class="partida"><span class="p-fecha">${fechaCorta(m.fecha).slice(0, 5)}</span><span class="p-desc">${texto(m.descripcion || m.referencia)}</span></span>`;
   const grupo = (titulo, lista, total) => {
     if (!lista.length) return `<tr class="grupo vacio"><td>${titulo}</td><td></td><td class="num">—</td></tr>`;
     if (lista.length === 1) return `<tr class="grupo"><td colspan="3">${titulo}</td></tr>
@@ -253,24 +260,25 @@ function pintarEstado() {
       <tr class="item${i === lista.length - 1 ? ' ultimo' : ''}"><td>${item(m)}</td><td class="num det">${cifra(m.monto)}</td>
       <td class="num">${i === lista.length - 1 ? cifra(total) : ''}</td></tr>`).join('');
   };
+  const falta = '<span class="falta">Falta el saldo</span>';
   const lado = (titulo, base, saldo, grupos, ajustado) => `
     <table class="libro">
       <caption>${titulo}</caption>
       <colgroup><col><col class="c-det"><col class="c-tot"></colgroup>
       <tbody>
-        <tr class="base"><td>${base}</td><td></td><td class="num">${dinero(saldo)}</td></tr>
+        <tr class="base"><td>${base}</td><td></td><td class="num">${saldo == null ? falta : dinero(saldo)}</td></tr>
         ${grupos.map(g => grupo(...g)).join('')}
-        <tr class="total"><td>Saldo conciliado</td><td></td><td class="num">${dinero(ajustado)}</td></tr>
+        <tr class="total"><td>Saldo conciliado</td><td></td><td class="num">${saldo == null ? '—' : dinero(ajustado)}</td></tr>
       </tbody>
     </table>`;
   const pb = resultado.pendientesBanco, pl = resultado.pendientesLibro;
   const cuadra = !resultado.sinSaldos && e.diferencia === 0;
   $('#estado').innerHTML =
-    lado('Banco', 'Saldo según el extracto', e.banco.saldo, [
+    lado('Banco', 'Saldo según el extracto', datos.banco.saldo == null ? null : e.banco.saldo, [
       ['Más: depósitos en tránsito', pl.filter(m => m.monto > 0), e.banco.depositosEnTransito],
       ['Menos: cheques y pagos no cobrados', pl.filter(m => m.monto < 0), e.banco.chequesNoCobrados]
     ], e.banco.ajustado) +
-    lado('Libros', 'Saldo según el mayor', e.libro.saldo, [
+    lado('Libros', 'Saldo según el mayor', datos.libro.saldo == null ? null : e.libro.saldo, [
       ['Más: créditos del banco sin registrar', pb.filter(m => m.monto > 0), e.libro.creditosSinRegistrar],
       ['Menos: débitos del banco sin registrar', pb.filter(m => m.monto < 0), e.libro.debitosSinRegistrar]
     ], e.libro.ajustado) +
@@ -332,16 +340,23 @@ function dibujarPuente() {
   const pasos = pasosDelPuente(), {base, hi, corte} = escala(pasos);
   const dif = resultado.estado.diferencia;
   lienzo.innerHTML = '';
-  const svg = ancho >= 520 ? puenteVertical(pasos, ancho, base, hi, corte, dif) : puenteHorizontal(pasos, ancho, base, hi, corte, dif);
+  const vertical = ancho >= 520;
+  const svg = vertical ? puenteVertical(pasos, ancho, base, hi, corte, dif) : puenteHorizontal(pasos, ancho, base, hi, corte, dif);
   svg.setAttribute('role', 'img');
   const e = resultado.estado;
-  svg.setAttribute('aria-label', `Saldo del banco ${dinero(e.banco.saldo)}, conciliado ${dinero(e.banco.ajustado)}. Saldo de libros ${dinero(e.libro.saldo)}, conciliado ${dinero(e.libro.ajustado)}.`);
+  svg.setAttribute('aria-label', `Saldo del banco ${dinero(e.banco.saldo)}, conciliado ${dinero(e.banco.ajustado)}. Saldo de libros ${dinero(e.libro.saldo)}, conciliado ${dinero(e.libro.ajustado)}.` +
+    (dif ? ` Diferencia sin explicar ${dinero(Math.abs(dif))}.` : ''));
   lienzo.append(svg);
+  // Si la diferencia ocupa pocos píxeles en el puente, se dibuja aparte con su propia escala
+  const pixeles = Math.abs(dif) / (hi - base) * (vertical ? ALTO_PLANO : ancho);
+  if (dif && pixeles < 16) lienzo.append(lupa(ancho));
   $('#puente figcaption').textContent = 'De cada saldo al saldo conciliado' + (corte ? '. El eje no empieza en cero.' : '');
 }
 
+const ALTO_PLANO = 220;
+
 function puenteVertical(pasos, W, base, hi, corte, dif) {
-  const arriba = 40, abajo = 50, altoPlano = 220, H = arriba + altoPlano + abajo;
+  const arriba = 40, abajo = 50, altoPlano = ALTO_PLANO, H = arriba + altoPlano + abajo;
   const svg = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'puente-svg'});
   const y = v => arriba + altoPlano - (v - base) / (hi - base) * altoPlano;
   const piso = arriba + altoPlano;
@@ -390,30 +405,48 @@ function puenteHorizontal(pasos, W, base, hi, corte, dif) {
     : [{...p, t: ['Conciliado según el banco'], valor: p.banco, der: p.banco},
        {tipo: 'brecha', t: ['Sin explicar'], izq: p.banco, der: null},
        {...p, t: ['Conciliado según libros'], valor: p.libro, izq: p.libro}]);
-  const altoFila = 44, H = filas.length * altoFila;
+  const altoFila = 36, H = filas.length * altoFila;
   const svg = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'puente-svg'});
   const x = v => Math.max(0, Math.min(W, (v - base) / (hi - base) * W));
   filas.forEach((f, i) => {
-    const top = i * altoFila, yb = top + 23;
+    const top = i * altoFila, yb = top + 19, hb = 10;
     let a, b, clase, valor;
     if (f.tipo === 'saldo' || f.tipo === 'centro') { a = base; b = f.valor; clase = f.tipo === 'saldo' ? 'b-saldo' : 'b-centro'; valor = dinero(f.valor); }
     else if (f.tipo === 'ajuste') { a = f.izq; b = f.der; clase = 'b-ajuste'; valor = conSigno(f.v); }
     else { const c = filas[i - 1].valor, d = filas[i + 1].valor; a = c; b = d; clase = 'b-brecha'; valor = dinero(Math.abs(dif)); }
     const tono = f.tipo === 'brecha' ? ' brecha' : f.tipo === 'ajuste' ? '' : ' fuerte';
-    svg.append(el('text', {x: 0, y: top + 15, class: 'rotulo' + tono}, f.t.join(' ')));
-    svg.append(el('text', {x: W, y: top + 15, 'text-anchor': 'end', class: 'valor' + tono}, valor));
+    svg.append(el('text', {x: 0, y: top + 13, class: 'rotulo' + tono}, f.t.join(' ')));
+    svg.append(el('text', {x: W, y: top + 13, 'text-anchor': 'end', class: 'valor' + tono}, valor));
     const xa = Math.min(x(a), x(b));
-    svg.append(el('rect', {x: xa - (f.tipo === 'brecha' ? 2 : 0), y: yb, width: Math.max(f.tipo === 'brecha' ? 5 : 2, Math.abs(x(b) - x(a))), height: 12, class: clase}));
-    if (corte && (f.tipo === 'saldo' || f.tipo === 'centro')) svg.append(el('path', {d: `M14 ${yb - 2} h5 l-4 16 h-5z`, class: 'corte'}));
+    svg.append(el('rect', {x: xa - (f.tipo === 'brecha' ? 2 : 0), y: yb, width: Math.max(f.tipo === 'brecha' ? 5 : 2, Math.abs(x(b) - x(a))), height: hb, class: clase}));
+    if (corte && (f.tipo === 'saldo' || f.tipo === 'centro')) svg.append(el('path', {d: `M14 ${yb - 2} h5 l-4 ${hb + 4} h-5z`, class: 'corte'}));
     const sig = filas[i + 1];
     if (sig && f.tipo !== 'brecha' && sig.tipo !== 'brecha') {
       const v = f.der ?? sig.izq;
       const xx = Math.round(x(v)) + .5;
       // La guía salta la línea de texto de la fila siguiente para no tapar las cifras
-      [[yb + 12, top + altoFila + 2], [top + altoFila + 20, yb + altoFila]].forEach(([y1, y2]) =>
+      [[yb + hb, top + altoFila + 1], [top + altoFila + 16, yb + altoFila]].forEach(([y1, y2]) =>
         svg.append(el('line', {x1: xx, x2: xx, y1, y2, class: 'conector'})));
     }
   });
+  return svg;
+}
+
+function lupa(W) {
+  // Una regla con cota, como en un plano: los dos saldos conciliados y, entre ellos, lo que falta explicar
+  const e = resultado.estado;
+  const [bajo, alto] = [{t: 'Libros', v: e.libro.ajustado}, {t: 'Banco', v: e.banco.ajustado}].sort((a, b) => a.v - b.v);
+  const H = 100, eje = 56, x0 = Math.round(W * .34), x1 = Math.round(W * .66);
+  const svg = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'puente-svg lupa', 'aria-hidden': 'true'});
+  svg.append(el('text', {x: 0, y: 13, class: 'rotulo'}, 'La diferencia, ampliada'));
+  svg.append(el('line', {x1: 0, x2: W, y1: eje + .5, y2: eje + .5, class: 'conector'}));
+  svg.append(el('rect', {x: x0, y: eje - 10, width: x1 - x0, height: 10, class: 'b-brecha'}));
+  [[x0, bajo, 'end', -7], [x1, alto, 'start', 7]].forEach(([x, lado, ancla, d]) => {
+    svg.append(el('line', {x1: x + .5, x2: x + .5, y1: eje - 16, y2: eje + 40, class: 'tic'}));
+    svg.append(el('text', {x: x + d, y: eje + 20, 'text-anchor': ancla, class: 'rotulo'}, `Conciliado, ${lado.t.toLowerCase()}`));
+    svg.append(el('text', {x: x + d, y: eje + 37, 'text-anchor': ancla, class: 'valor fuerte'}, dinero(lado.v)));
+  });
+  svg.append(el('text', {x: (x0 + x1) / 2, y: eje - 20, 'text-anchor': 'middle', class: 'valor brecha'}, `${dinero(alto.v - bajo.v)} sin explicar`));
   return svg;
 }
 
@@ -438,7 +471,7 @@ function pintarDetalle() {
       <thead><tr><th class="c-fecha">Fecha</th><th class="c-ref">Ref.</th><th>Descripción</th><th class="c-motivo">Qué es</th><th class="num">Monto</th></tr></thead>
       <tbody>${lista.map(m => `<tr>
         <td class="c-fecha">${fechaCorta(m.fecha)}</td><td class="c-ref">${esc(m.referencia)}</td>
-        <td class="c-desc">${esc(m.descripcion)}</td><td class="c-motivo">${esc(m.motivo.texto)}</td>
+        <td class="c-desc">${texto(m.descripcion)}</td><td class="c-motivo">${esc(m.motivo.texto)}</td>
         <td class="num">${monto(m.monto)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="4">Total, ${plural(lista.length, 'partida', 'partidas')}</td><td class="num">${monto(total)}</td></tr></tfoot>
     </table></div>`;
@@ -446,7 +479,7 @@ function pintarDetalle() {
   if (pestana === 'banco') $('#detalle').innerHTML = pendientes(resultado.pendientesBanco, 'Están en el extracto y no en libros. Normalmente hay que registrarlos en la contabilidad.');
   else if (pestana === 'libro') $('#detalle').innerHTML = pendientes(resultado.pendientesLibro, 'Están en libros y el banco todavía no los refleja. Se esperan en el próximo extracto.');
   else {
-    const movs = lista => lista.map(m => `<span class="mov"><span class="c-fecha">${fechaCorta(m.fecha).slice(0, 5)}</span> ${esc(m.descripcion)}${lista.length > 1 ? ` <span class="parcial">${monto(m.monto)}</span>` : ''}</span>`).join('');
+    const movs = lista => lista.map(m => `<span class="mov"><span class="c-fecha">${fechaCorta(m.fecha).slice(0, 5)}</span> ${texto(m.descripcion)}${lista.length > 1 ? ` <span class="parcial">${monto(m.monto)}</span>` : ''}</span>`).join('');
     $('#detalle').innerHTML = !resultado.pares.length ? '<p class="vacio">Ningún movimiento se pudo cruzar. Revisa las columnas y la tolerancia de fechas.</p>'
       : `<p class="ayuda">Cada línea es un cruce entre el extracto y el mayor. Los agrupados juntan varios movimientos de un lado.</p>
       <div class="tabla-envoltura"><table class="tabla pares">
@@ -463,9 +496,10 @@ const pestanas = $$('.pestanas [role=tab]');
 pestanas.forEach((b, i) => {
   b.onclick = () => { pestana = b.dataset.p; pintarDetalle(); };
   b.onkeydown = e => {
-    const paso = {ArrowRight: 1, ArrowLeft: -1}[e.key];
-    if (!paso) return;
-    const sig = pestanas[(i + paso + pestanas.length) % pestanas.length];
+    const destino = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: pestanas.length - 1}[e.key];
+    if (destino === undefined) return;
+    e.preventDefault();
+    const sig = pestanas[(destino + pestanas.length) % pestanas.length];
     pestana = sig.dataset.p; pintarDetalle(); sig.focus();
   };
 });
