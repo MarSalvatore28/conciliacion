@@ -51,7 +51,8 @@ async function leerArchivo(archivo, alEmpezarExcel) {
         : 'Para leer Excel hace falta conexión a internet la primera vez. Vuelve a intentar con conexión o guarda el archivo como CSV.');
     }
     let libro;
-    try { libro = XLSX.read(await archivo.arrayBuffer(), {cellDates: false}); }
+    // Las fechas con el formato corto de Excel salen como m/d/yy (Estados Unidos); se piden en dd/mm/aaaa
+    try { libro = XLSX.read(await archivo.arrayBuffer(), {cellDates: false, dateNF: 'dd/mm/yyyy'}); }
     catch { throw new Error(`No se pudo abrir «${nombre}» como Excel. Si tiene contraseña, quítasela; si no, ábrelo y guárdalo de nuevo, o expórtalo como CSV.`); }
     const hoja = libro.Sheets[libro.SheetNames[0]];
     if (!hoja) throw new Error(`«${nombre}» no tiene hojas con datos.`);
