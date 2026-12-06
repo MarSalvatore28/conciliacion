@@ -3,8 +3,14 @@ import {leerCsv, detectarColumnas, aMovimientos, aCentavos, conciliar, estadoDeC
 const $ = s => document.querySelector(s);
 const $$ = (s, raiz = document) => [...raiz.querySelectorAll(s)];
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const dinero = c => (c < 0 ? '−' : '') + '$' + (Math.abs(c) / 100).toLocaleString('es-EC', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const cifra = c => (Math.abs(c) / 100).toLocaleString('es-EC', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const monto = c => (c < 0 ? '−' : '') + cifra(c);
+const dinero = c => (c < 0 ? '−' : '') + '$' + cifra(c);
+const conSigno = c => (c < 0 ? '−' : '+') + cifra(c);
 const fechaCorta = f => f.split('-').reverse().join('/');
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const fechaLarga = f => { const [a, m, d] = f.split('-').map(Number); return `${d} de ${MESES[m - 1]} de ${a}`; };
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
 const CAMPOS = [
   ['fecha', 'Fecha'], ['descripcion', 'Descripción'], ['referencia', 'Referencia'],
@@ -16,9 +22,16 @@ let resultado = null, pestana = 'banco';
 // ---------------------------------------------------------------- carga de archivos
 
 async function leerArchivo(archivo) {
-  if (/\.xlsx?$/i.test(archivo.name)) {
+  const nombre = archivo.name;
+  if (/\.pdf$/i.test(nombre)) throw new Error(`«${nombre}» es un PDF y no se puede leer como tabla. Descarga el extracto en Excel o CSV desde la banca en línea.`);
+  if (!/\.(csv|txt|tsv|xlsx?)$/i.test(nombre) && archivo.type && !/text|csv|sheet|excel/.test(archivo.type)) {
+    throw new Error(`«${nombre}» no parece una hoja de cálculo. Usa un archivo CSV, TXT o Excel exportado del banco o del sistema contable.`);
+  }
+  if (/\.xlsx?$/i.test(nombre)) {
     // Excel: se carga la librería de SheetJS solo cuando hace falta
-    const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+    let XLSX;
+    try { XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs'); }
+    catch { throw new Error('Para leer Excel hace falta conexión a internet la primera vez. Vuelve a intentar con conexión o guarda el archivo como CSV.'); }
     const libro = XLSX.read(await archivo.arrayBuffer(), {cellDates: false});
     return XLSX.utils.sheet_to_csv(libro.Sheets[libro.SheetNames[0]], {FS: ';', rawNumbers: false});
   }
@@ -30,29 +43,49 @@ async function leerArchivo(archivo) {
 
 function cargar(lado, nombre, texto) {
   const csv = leerCsv(texto);
-  if (!csv.columnas.length || !csv.filas.length) throw new Error(`No encontramos una tabla en ${nombre}.`);
+  if (!csv.columnas.length || !csv.filas.length) {
+    throw new Error(`No encontramos una tabla en «${nombre}». Debe tener una fila de títulos (Fecha, Descripción, Débito, Crédito…) y debajo los movimientos.`);
+  }
   datos[lado] = {nombre, ...csv, mapeo: detectarColumnas(csv.columnas)};
   pintarArchivo(lado);
   revisarListo();
+  marcarDesactualizado();
 }
 
+const cajaDe = lado => $(lado === 'banco' ? '#cajaBanco' : '#cajaLibro');
+
 function pintarArchivo(lado) {
-  const d = datos[lado], caja = $(lado === 'banco' ? '#cajaBanco' : '#cajaLibro');
+  const d = datos[lado], caja = cajaDe(lado);
   const det = caja.querySelector('.detalle-archivo');
   const {movimientos, descartadas} = aMovimientos(d.filas, d.mapeo);
   const saldoFinal = d.mapeo.saldo !== undefined ? aCentavos([...d.filas].reverse().find(f => aCentavos(f[d.mapeo.saldo]) !== null)?.[d.mapeo.saldo]) : null;
   if (d.saldo === undefined || d.saldoAuto) { d.saldo = saldoFinal; d.saldoAuto = true; }
-  const opciones = sel => `<option value="">—</option>` + d.columnas.map((c, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${esc(c)}</option>`).join('');
-  det.hidden = false;
+  const opciones = sel => `<option value="">Ninguna</option>` + d.columnas.map((c, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  const id = `saldo-${lado}`;
+  const faltaFecha = d.mapeo.fecha === undefined;
+  const faltaMonto = d.mapeo.monto === undefined && d.mapeo.credito === undefined && d.mapeo.debito === undefined;
+  const aviso = faltaFecha ? 'Elige qué columna tiene la fecha.'
+    : faltaMonto ? 'Elige la columna del monto, o las de entradas y salidas.'
+    : !movimientos.length ? 'Con estas columnas no sale ningún movimiento. Revisa que la fecha y el monto sean las columnas correctas.' : '';
+
   caja.classList.add('cargado');
+  caja.querySelector('.soltar-texto').innerHTML = `<b>${esc(d.nombre)}</b><span>${plural(movimientos.length, 'movimiento', 'movimientos')}${descartadas.length ? ` · ${plural(descartadas.length, 'fila omitida', 'filas omitidas')} (títulos o totales)` : ''}</span>`;
+  caja.querySelector('.soltar-nota').innerHTML = '<u>Cambiar archivo</u>';
+  det.hidden = false;
   det.innerHTML = `
-    <p class="nombre"><b>${esc(d.nombre)}</b> · ${movimientos.length} movimientos${descartadas.length ? ` · ${descartadas.length} filas sin fecha o sin monto (totales, títulos)` : ''}</p>
-    <div class="mapeo">${CAMPOS.map(([k, t]) => `<label>${t}<select data-campo="${k}">${opciones(d.mapeo[k])}</select></label>`).join('')}</div>
-    <label class="saldo">Saldo final ${lado === 'banco' ? 'según el banco' : 'según libros'}
-      <input inputmode="decimal" data-saldo value="${d.saldo !== null && d.saldo !== undefined ? (d.saldo / 100).toFixed(2) : ''}" placeholder="0.00">
-    </label>
-    <table class="vista"><tbody>${movimientos.slice(0, 3).map(m =>
-      `<tr><td>${fechaCorta(m.fecha)}</td><td>${esc(m.descripcion)}</td><td class="num ${m.monto < 0 ? 'neg' : ''}">${dinero(m.monto)}</td></tr>`).join('')}</tbody></table>`;
+    <div class="saldo">
+      <label for="${id}">Saldo final según ${lado === 'banco' ? 'el banco' : 'libros'}</label>
+      <input id="${id}" inputmode="decimal" autocomplete="off" data-saldo value="${d.saldo != null ? (d.saldo < 0 ? '-' : '') + cifra(d.saldo) : ''}" placeholder="Escribe el saldo">
+      <p class="nota" data-nota-saldo>${d.saldo == null ? 'El archivo no trae saldo. Escribe el saldo final del mes.' : d.saldoAuto ? 'Tomado de la última fila con saldo.' : 'Escrito a mano.'}</p>
+    </div>
+    <fieldset class="mapeo">
+      <legend>Columnas reconocidas</legend>
+      ${CAMPOS.map(([k, t]) => `<label><span>${t}</span><select data-campo="${k}">${opciones(d.mapeo[k])}</select></label>`).join('')}
+    </fieldset>
+    ${aviso ? `<p class="error">${aviso}</p>` : ''}
+    ${movimientos.length ? `<table class="vista"><caption>Primeros movimientos</caption><tbody>${movimientos.slice(0, 3).map(m =>
+      `<tr><td class="fecha">${fechaCorta(m.fecha)}</td><td class="desc">${esc(m.descripcion)}</td><td class="num">${monto(m.monto)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+
   $$('select[data-campo]', det).forEach(s => s.onchange = () => {
     const v = s.value === '' ? undefined : Number(s.value);
     if (v === undefined) delete d.mapeo[s.dataset.campo]; else d.mapeo[s.dataset.campo] = v;
@@ -60,35 +93,75 @@ function pintarArchivo(lado) {
     if ((s.dataset.campo === 'credito' || s.dataset.campo === 'debito') && v !== undefined) delete d.mapeo.monto;
     pintarArchivo(lado);
     revisarListo();
+    marcarDesactualizado();
+    det.querySelector(`select[data-campo="${s.dataset.campo}"]`)?.focus();
   });
-  det.querySelector('[data-saldo]').oninput = e => { d.saldo = aCentavos(e.target.value); d.saldoAuto = false; };
+  const entrada = det.querySelector('[data-saldo]'), nota = det.querySelector('[data-nota-saldo]');
+  entrada.oninput = () => {
+    d.saldo = aCentavos(entrada.value); d.saldoAuto = false;
+    const malo = entrada.value.trim() !== '' && d.saldo === null;
+    entrada.classList.toggle('invalido', malo);
+    entrada.setAttribute('aria-invalid', String(malo));
+    nota.textContent = malo ? 'No entendemos ese número. Escríbelo como 4599,99 o 4.599,99.' : entrada.value.trim() === '' ? 'Escribe el saldo final del mes.' : 'Escrito a mano.';
+    nota.classList.toggle('error', malo);
+    marcarDesactualizado();
+  };
 }
 
 function revisarListo() {
   const ok = l => datos[l] && datos[l].mapeo.fecha !== undefined && (datos[l].mapeo.monto !== undefined || datos[l].mapeo.credito !== undefined || datos[l].mapeo.debito !== undefined);
-  $('#conciliar').disabled = !(ok('banco') && ok('libro'));
+  const listo = ok('banco') && ok('libro');
+  $('#conciliar').disabled = !listo;
+  $('#pista').textContent = listo ? '' : !datos.banco && !datos.libro ? 'Carga los dos archivos para conciliar.'
+    : !datos.banco ? 'Falta el extracto del banco.' : !datos.libro ? 'Falta el mayor de la cuenta Bancos.' : 'Revisa las columnas marcadas arriba.';
+}
+
+function marcarDesactualizado() {
+  if (resultado) $('#aviso').hidden = false;
+}
+
+function mostrarError(lado, texto) {
+  const p = lado ? cajaDe(lado).querySelector('[data-error]') : $('#error');
+  p.textContent = texto;
 }
 
 function prepararCaja(caja) {
   const lado = caja.dataset.lado, input = caja.querySelector('input[type=file]'), zona = caja.querySelector('.soltar');
   const abrir = async archivo => {
-    $('#error').textContent = '';
+    mostrarError(lado, '');
     try { cargar(lado, archivo.name, await leerArchivo(archivo)); }
-    catch (e) { $('#error').textContent = e.message || 'No se pudo leer el archivo.'; }
+    catch (e) { mostrarError(lado, e.message || `No se pudo leer «${archivo.name}».`); }
   };
-  input.onchange = () => input.files[0] && abrir(input.files[0]);
-  zona.ondragover = e => { e.preventDefault(); zona.classList.add('encima'); };
-  zona.ondragleave = () => zona.classList.remove('encima');
-  zona.ondrop = e => { e.preventDefault(); zona.classList.remove('encima'); e.dataTransfer.files[0] && abrir(e.dataTransfer.files[0]); };
+  input.onchange = () => { input.files[0] && abrir(input.files[0]); input.value = ''; };
+  let capas = 0;
+  zona.ondragenter = e => { e.preventDefault(); capas++; zona.classList.add('encima'); };
+  zona.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; };
+  zona.ondragleave = () => { if (--capas <= 0) { capas = 0; zona.classList.remove('encima'); } };
+  zona.ondrop = e => {
+    e.preventDefault(); capas = 0; zona.classList.remove('encima');
+    const archivos = e.dataTransfer.files;
+    if (archivos.length > 1) mostrarError(lado, `Soltaste ${archivos.length} archivos; se usa solo el primero, «${archivos[0].name}».`);
+    archivos[0] && abrir(archivos[0]);
+  };
 }
 $$('.archivo').forEach(prepararCaja);
+// Si el archivo cae fuera de la zona, el navegador no debe abrirlo en lugar de la página
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
 
 $('#usarEjemplo').onclick = async () => {
-  const [b, l] = await Promise.all(['extracto-banco-noviembre.csv', 'mayor-bancos-noviembre.csv'].map(n => fetch(`ejemplo/${n}`).then(r => r.text())));
-  cargar('banco', 'extracto-banco-noviembre.csv', b);
-  cargar('libro', 'mayor-bancos-noviembre.csv', l);
-  ejecutar();
+  mostrarError(null, ''); mostrarError('banco', ''); mostrarError('libro', '');
+  try {
+    const [b, l] = await Promise.all(['extracto-banco-noviembre.csv', 'mayor-bancos-noviembre.csv'].map(n => fetch(`ejemplo/${n}`).then(r => {
+      if (!r.ok) throw new Error();
+      return r.text();
+    })));
+    cargar('banco', 'extracto-banco-noviembre.csv', b);
+    cargar('libro', 'mayor-bancos-noviembre.csv', l);
+    ejecutar();
+  } catch { mostrarError(null, 'No se pudo cargar el ejemplo. Revisa la conexión y vuelve a intentar.'); }
 };
+$('#dias').onchange = $('#agrupar').onchange = marcarDesactualizado;
 
 // ---------------------------------------------------------------- conciliación
 
@@ -99,72 +172,303 @@ function ejecutar() {
   resultado.estado = estadoDeConciliacion(resultado, {saldoBanco: datos.banco.saldo ?? 0, saldoLibro: datos.libro.saldo ?? 0});
   resultado.sinSaldos = datos.banco.saldo == null || datos.libro.saldo == null;
   resultado.sugerencias = sugerencias(resultado);
-  pintarResultado();
+  resultado.corte = [...banco, ...libro].reduce((max, m) => m.fecha > max ? m.fecha : max, '');
+  $('#aviso').hidden = true;
   $('#resultado').hidden = false;
-  $('#cifras').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
+  pintarResultado();
+  const h = $('#hallazgo');
+  h.focus({preventScroll: true});
+  h.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start'});
 }
 $('#conciliar').onclick = ejecutar;
+$('#reconciliar').onclick = () => { if (!$('#conciliar').disabled) ejecutar(); else $('#subida').scrollIntoView(); };
 
 function pintarResultado() {
   const r = resultado.resumen, e = resultado.estado;
-  const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+  const pendientes = resultado.pendientesBanco.length + resultado.pendientesLibro.length;
   const cuadra = !resultado.sinSaldos && e.diferencia === 0;
-  $('#cifras').innerHTML = `
-    <div class="cifra"><b>${pct(r.conciliadosBanco, r.movimientosBanco)}%</b><span>del extracto conciliado (${r.conciliadosBanco} de ${r.movimientosBanco})</span></div>
-    <div class="cifra"><b>${pct(r.conciliadosLibro, r.movimientosLibro)}%</b><span>del mayor conciliado (${r.conciliadosLibro} de ${r.movimientosLibro})</span></div>
-    <div class="cifra"><b>${resultado.pendientesBanco.length + resultado.pendientesLibro.length}</b><span>movimientos por revisar</span></div>
-    <div class="cifra ${resultado.sinSaldos ? '' : cuadra ? 'bien' : 'mal'}"><b>${resultado.sinSaldos ? '—' : cuadra ? 'Cuadra' : dinero(e.diferencia)}</b>
-      <span>${resultado.sinSaldos ? 'escribe los saldos finales para comparar' : cuadra ? 'los saldos conciliados coinciden' : 'diferencia sin explicar'}</span></div>`;
+  const hallazgo = $('#hallazgo');
+  hallazgo.classList.toggle('cuadra', cuadra);
+  hallazgo.classList.toggle('descuadre', !resultado.sinSaldos && !cuadra);
 
-  const fila = (t, v, clase = '') => `<tr class="${clase}"><td>${t}</td><td class="num">${dinero(clase ? v : Math.abs(v))}</td></tr>`;
-  $('#estado').innerHTML = `
-    <table><caption>Banco</caption><tbody>
-      ${fila('Saldo según el extracto', e.banco.saldo, 'base')}
-      ${fila('Más: depósitos en tránsito', e.banco.depositosEnTransito)}
-      ${fila('Menos: cheques y pagos no cobrados', e.banco.chequesNoCobrados)}
-      ${fila('Saldo conciliado', e.banco.ajustado, 'total')}
-    </tbody></table>
-    <table><caption>Libros</caption><tbody>
-      ${fila('Saldo según el mayor', e.libro.saldo, 'base')}
-      ${fila('Más: créditos del banco sin registrar', e.libro.creditosSinRegistrar)}
-      ${fila('Menos: débitos del banco sin registrar', e.libro.debitosSinRegistrar)}
-      ${fila('Saldo conciliado', e.libro.ajustado, 'total')}
-    </tbody></table>
-    <p class="veredicto ${resultado.sinSaldos ? '' : cuadra ? 'bien' : 'mal'}">${resultado.sinSaldos
-      ? 'Falta el saldo final de uno de los archivos: escríbelo arriba y vuelve a conciliar.'
-      : cuadra ? 'Los dos saldos conciliados coinciden al centavo. Lo pendiente explica toda la diferencia.'
-      : `Queda una diferencia de <b>${dinero(e.diferencia)}</b> que los pendientes no explican. Revisa los saldos iniciales, movimientos de otros meses o errores de digitación.`}</p>`;
+  $('#corte').textContent = resultado.corte ? `Corte al ${fechaLarga(resultado.corte)}` : '';
+  if (resultado.sinSaldos) {
+    $('#titular').textContent = 'Faltan los saldos finales';
+    const faltan = datos.banco.saldo == null && datos.libro.saldo == null ? 'del banco y de libros' : datos.banco.saldo == null ? 'del banco' : 'de libros';
+    $('#bajada').textContent = `Sin el saldo final ${faltan} no se puede saber si cuadra. Escríbelo arriba, junto a cada archivo, y vuelve a conciliar.`;
+  } else if (cuadra) {
+    $('#titular').innerHTML = 'Cuadra al centavo';
+    const brecha = Math.abs(e.banco.saldo - e.libro.saldo);
+    $('#bajada').textContent = brecha
+      ? `Los ${plural(pendientes, 'pendiente explica', 'pendientes explican')} toda la diferencia de ${dinero(brecha)} entre el saldo del banco y el de libros. Los dos quedan en ${dinero(e.banco.ajustado)}.`
+      : `El banco y libros terminan en ${dinero(e.banco.saldo)} y no hay pendientes que ajustar.`;
+  } else {
+    $('#titular').innerHTML = `Faltan <span class="acento">${dinero(Math.abs(e.diferencia))}</span> por explicar`;
+    $('#bajada').textContent = `Con los pendientes, el banco queda en ${dinero(e.banco.ajustado)} y libros en ${dinero(e.libro.ajustado)}. Revisa los saldos finales, movimientos de otros meses o errores de digitación.`;
+  }
 
-  $('#sugerencias').innerHTML = resultado.sugerencias.length ? `<div class="pistas"><h3>Posibles errores de digitación</h3>${resultado.sugerencias.map(s => `
-    <p>${s.texto}: en el banco <b>${dinero(s.banco.monto)}</b> el ${fechaCorta(s.banco.fecha)} (${esc(s.banco.descripcion)}) y en libros
-    <b>${dinero(s.libro.monto)}</b> el ${fechaCorta(s.libro.fecha)} (${esc(s.libro.descripcion)}).</p>`).join('')}</div>` : '';
+  const fila = (t, v, clase = '') => `<div class="${clase}"><dt>${t}</dt><dd>${v}</dd></div>`;
+  $('#cinta').innerHTML =
+    fila('Conciliados del extracto', `${r.conciliadosBanco} de ${r.movimientosBanco}`) +
+    fila('Conciliados del mayor', `${r.conciliadosLibro} de ${r.movimientosLibro}`) +
+    fila('Por registrar en libros', resultado.pendientesBanco.length, resultado.pendientesBanco.length ? 'alerta' : '') +
+    fila('En tránsito en el banco', resultado.pendientesLibro.length) +
+    fila('Diferencia sin explicar', resultado.sinSaldos ? 'sin saldos' : dinero(Math.abs(e.diferencia)), `total ${resultado.sinSaldos ? '' : cuadra ? 'bien' : 'mal'}`);
+
+  $('#puente').hidden = resultado.sinSaldos;
+  if (!resultado.sinSaldos) dibujarPuente();
+
+  pintarEstado();
+
+  $('#sugerencias').innerHTML = resultado.sugerencias.length ? `<div class="pistas">
+    <h3>Posibles errores de digitación</h3>
+    <div class="tabla-envoltura"><table class="tabla">
+      <thead><tr><th>Qué parece</th><th>En el banco</th><th>En libros</th><th class="num">Diferencia</th></tr></thead>
+      <tbody>${resultado.sugerencias.map(s => `<tr>
+        <td>${esc(s.texto)}</td>
+        <td><span class="cifra-linea">${monto(s.banco.monto)}</span> ${fechaCorta(s.banco.fecha)} · ${esc(s.banco.descripcion)}</td>
+        <td><span class="cifra-linea">${monto(s.libro.monto)}</span> ${fechaCorta(s.libro.fecha)} · ${esc(s.libro.descripcion)}</td>
+        <td class="num">${monto(s.diferencia)}</td></tr>`).join('')}</tbody>
+    </table></div></div>` : '';
 
   $('#nBanco').textContent = resultado.pendientesBanco.length;
   $('#nLibro').textContent = resultado.pendientesLibro.length;
   $('#nPares').textContent = resultado.pares.length;
+  $('#nBanco').classList.toggle('alerta', resultado.pendientesBanco.length > 0);
+  $('#nLibro').classList.toggle('alerta', resultado.pendientesLibro.length > 0);
   pintarDetalle();
 }
 
+// ---------------------------------------------------------------- estado de conciliación
+
+function pintarEstado() {
+  const e = resultado.estado;
+  $('#docFuente').textContent = `${resultado.corte ? `Al ${fechaLarga(resultado.corte)}. ` : ''}Extracto: ${datos.banco.nombre}. Mayor: ${datos.libro.nombre}.`;
+  const item = m => `${fechaCorta(m.fecha).slice(0, 5)} · ${esc(m.descripcion || m.referencia)}`;
+  const grupo = (titulo, lista, total) => {
+    if (!lista.length) return `<tr class="grupo vacio"><td>${titulo}</td><td></td><td class="num">—</td></tr>`;
+    if (lista.length === 1) return `<tr class="grupo"><td colspan="3">${titulo}</td></tr>
+      <tr class="item"><td>${item(lista[0])}</td><td></td><td class="num">${cifra(total)}</td></tr>`;
+    return `<tr class="grupo"><td colspan="3">${titulo}</td></tr>` + lista.map((m, i) => `
+      <tr class="item${i === lista.length - 1 ? ' ultimo' : ''}"><td>${item(m)}</td><td class="num det">${cifra(m.monto)}</td>
+      <td class="num">${i === lista.length - 1 ? cifra(total) : ''}</td></tr>`).join('');
+  };
+  const lado = (titulo, base, saldo, grupos, ajustado) => `
+    <table class="libro">
+      <caption>${titulo}</caption>
+      <colgroup><col><col class="c-det"><col class="c-tot"></colgroup>
+      <tbody>
+        <tr class="base"><td>${base}</td><td></td><td class="num">${dinero(saldo)}</td></tr>
+        ${grupos.map(g => grupo(...g)).join('')}
+        <tr class="total"><td>Saldo conciliado</td><td></td><td class="num">${dinero(ajustado)}</td></tr>
+      </tbody>
+    </table>`;
+  const pb = resultado.pendientesBanco, pl = resultado.pendientesLibro;
+  const cuadra = !resultado.sinSaldos && e.diferencia === 0;
+  $('#estado').innerHTML =
+    lado('Banco', 'Saldo según el extracto', e.banco.saldo, [
+      ['Más: depósitos en tránsito', pl.filter(m => m.monto > 0), e.banco.depositosEnTransito],
+      ['Menos: cheques y pagos no cobrados', pl.filter(m => m.monto < 0), e.banco.chequesNoCobrados]
+    ], e.banco.ajustado) +
+    lado('Libros', 'Saldo según el mayor', e.libro.saldo, [
+      ['Más: créditos del banco sin registrar', pb.filter(m => m.monto > 0), e.libro.creditosSinRegistrar],
+      ['Menos: débitos del banco sin registrar', pb.filter(m => m.monto < 0), e.libro.debitosSinRegistrar]
+    ], e.libro.ajustado) +
+    `<p class="diferencia ${resultado.sinSaldos ? '' : cuadra ? 'bien' : 'mal'}">
+      <span>Diferencia entre los saldos conciliados</span>
+      <b>${resultado.sinSaldos ? 'Faltan saldos' : cuadra ? 'Ninguna' : dinero(Math.abs(e.diferencia))}</b>
+    </p>`;
+}
+
+// ---------------------------------------------------------------- puente de saldos
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+function pasosDelPuente() {
+  // Cada paso tiene el nivel en su borde izquierdo y en el derecho: el banco avanza de izquierda a derecha y libros al revés
+  const e = resultado.estado;
+  const ajustes = (inicio, lista) => {
+    let nivel = inicio;
+    return lista.filter(a => a.v !== 0).map(a => { const antes = nivel; nivel += a.v; return {tipo: 'ajuste', t: a.t, v: a.v, antes, despues: nivel}; });
+  };
+  const banco = ajustes(e.banco.saldo, [
+    {t: ['Depósitos', 'en tránsito'], v: e.banco.depositosEnTransito},
+    {t: ['Cheques', 'no cobrados'], v: e.banco.chequesNoCobrados}
+  ]).map(p => ({...p, izq: p.antes, der: p.despues}));
+  const libro = ajustes(e.libro.saldo, [
+    {t: ['Créditos sin', 'registrar'], v: e.libro.creditosSinRegistrar},
+    {t: ['Débitos sin', 'registrar'], v: e.libro.debitosSinRegistrar}
+  ]).map(p => ({...p, izq: p.despues, der: p.antes})).reverse();
+  return [
+    {tipo: 'saldo', t: ['Saldo según', 'el banco'], izq: null, der: e.banco.saldo, valor: e.banco.saldo},
+    ...banco,
+    {tipo: 'centro', t: ['Saldo', 'conciliado'], izq: e.banco.ajustado, der: e.libro.ajustado, banco: e.banco.ajustado, libro: e.libro.ajustado},
+    ...libro,
+    {tipo: 'saldo', t: ['Saldo según', 'libros'], izq: e.libro.saldo, der: null, valor: e.libro.saldo}
+  ];
+}
+
+function escala(pasos) {
+  const niveles = pasos.flatMap(p => [p.izq, p.der]).filter(v => v !== null);
+  let lo = Math.min(...niveles), hi = Math.max(...niveles), base = Math.min(0, lo), corte = false;
+  const tramo = hi - lo;
+  // Si los ajustes son chicos frente a los saldos, el eje no empieza en cero (y se marca el corte)
+  if (lo > 0 && tramo > 0 && tramo < lo * 0.6) { base = Math.max(0, lo - tramo * 0.9); corte = base > 0; }
+  if (hi === base) hi = base + 1;
+  return {base, hi, corte};
+}
+
+function el(nombre, attrs = {}, texto) {
+  const n = document.createElementNS(SVG, nombre);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (texto !== undefined) n.textContent = texto;
+  return n;
+}
+
+function dibujarPuente() {
+  const lienzo = $('#puenteLienzo');
+  const ancho = Math.round(lienzo.clientWidth);
+  if (!ancho) return;
+  const pasos = pasosDelPuente(), {base, hi, corte} = escala(pasos);
+  const dif = resultado.estado.diferencia;
+  lienzo.innerHTML = '';
+  const svg = ancho >= 520 ? puenteVertical(pasos, ancho, base, hi, corte, dif) : puenteHorizontal(pasos, ancho, base, hi, corte, dif);
+  svg.setAttribute('role', 'img');
+  const e = resultado.estado;
+  svg.setAttribute('aria-label', `Saldo del banco ${dinero(e.banco.saldo)}, conciliado ${dinero(e.banco.ajustado)}. Saldo de libros ${dinero(e.libro.saldo)}, conciliado ${dinero(e.libro.ajustado)}.`);
+  lienzo.append(svg);
+  $('#puente figcaption').textContent = 'De cada saldo al saldo conciliado' + (corte ? '. El eje no empieza en cero.' : '');
+}
+
+function puenteVertical(pasos, W, base, hi, corte, dif) {
+  const arriba = 40, abajo = 50, altoPlano = 220, H = arriba + altoPlano + abajo;
+  const svg = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'puente-svg'});
+  const y = v => arriba + altoPlano - (v - base) / (hi - base) * altoPlano;
+  const piso = arriba + altoPlano;
+  const col = W / pasos.length, barra = Math.min(64, col * 0.6);
+  const cx = i => col * i + col / 2;
+  const marcaCorte = x => svg.append(el('path', {d: `M${x - barra / 2 - 2} ${piso - 12} l${barra + 4} -7 v6 l${-barra - 4} 7z`, class: 'corte'}));
+
+  // Conectores: el nivel del borde derecho de cada paso es el del borde izquierdo del siguiente
+  pasos.slice(0, -1).forEach((p, i) => {
+    const yy = Math.round(y(p.der)) + .5;
+    svg.append(el('line', {x1: cx(i) - barra / 2, x2: cx(i + 1) + barra / 2, y1: yy, y2: yy, class: 'conector'}));
+  });
+  pasos.forEach((p, i) => {
+    const x = cx(i);
+    const etiqueta = (texto, yy, clase) => svg.append(el('text', {x, y: yy, class: clase, 'text-anchor': 'middle'}, texto));
+    if (p.tipo === 'saldo') {
+      svg.append(el('rect', {x: x - barra / 2, y: y(p.valor), width: barra, height: piso - y(p.valor), class: 'b-saldo'}));
+      if (corte) marcaCorte(x);
+      etiqueta(dinero(p.valor), y(p.valor) - 9, 'valor fuerte');
+    } else if (p.tipo === 'ajuste') {
+      const top = Math.min(y(p.izq), y(p.der));
+      svg.append(el('rect', {x: x - barra / 2, y: top, width: barra, height: Math.max(2, Math.abs(y(p.izq) - y(p.der))), class: 'b-ajuste'}));
+      etiqueta(conSigno(p.v), top - 9, 'valor');
+    } else {
+      const doble = p.banco !== p.libro, w = doble ? barra / 2 - 1 : barra;
+      (doble ? [[x - w - 1, p.banco], [x + 1, p.libro]] : [[x - w / 2, p.banco]]).forEach(([xx, v]) =>
+        svg.append(el('rect', {x: xx, y: y(v), width: w, height: piso - y(v), class: 'b-centro'})));
+      if (corte) marcaCorte(x);
+      if (doble) {
+        const y1 = y(Math.max(p.banco, p.libro)), y2 = y(Math.min(p.banco, p.libro));
+        svg.append(el('rect', {x: x - barra / 2 - 8, y: y1 - (y2 - y1 < 5 ? 2 : 0), width: barra + 16, height: Math.max(5, y2 - y1), class: 'b-brecha'}));
+        etiqueta(dinero(Math.abs(dif)), y1 - 25, 'valor brecha');
+        etiqueta('sin explicar', y1 - 9, 'nota-brecha');
+      } else etiqueta(dinero(p.banco), y(p.banco) - 9, 'valor fuerte');
+    }
+    p.t.forEach((linea, k) => etiqueta(linea, piso + 21 + k * 17, p.tipo === 'centro' ? 'rotulo fuerte' : 'rotulo'));
+  });
+  svg.append(el('line', {x1: 0, x2: W, y1: piso + .5, y2: piso + .5, class: 'eje'}));
+  return svg;
+}
+
+function puenteHorizontal(pasos, W, base, hi, corte, dif) {
+  // En pantallas angostas el mismo puente se gira: cada paso es una fila
+  const filas = pasos.flatMap(p => p.tipo !== 'centro' ? [p]
+    : p.banco === p.libro ? [{...p, valor: p.banco}]
+    : [{...p, t: ['Conciliado según el banco'], valor: p.banco, der: p.banco},
+       {tipo: 'brecha', t: ['Sin explicar'], izq: p.banco, der: null},
+       {...p, t: ['Conciliado según libros'], valor: p.libro, izq: p.libro}]);
+  const altoFila = 44, H = filas.length * altoFila;
+  const svg = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'puente-svg'});
+  const x = v => Math.max(0, Math.min(W, (v - base) / (hi - base) * W));
+  filas.forEach((f, i) => {
+    const top = i * altoFila, yb = top + 23;
+    let a, b, clase, valor;
+    if (f.tipo === 'saldo' || f.tipo === 'centro') { a = base; b = f.valor; clase = f.tipo === 'saldo' ? 'b-saldo' : 'b-centro'; valor = dinero(f.valor); }
+    else if (f.tipo === 'ajuste') { a = f.izq; b = f.der; clase = 'b-ajuste'; valor = conSigno(f.v); }
+    else { const c = filas[i - 1].valor, d = filas[i + 1].valor; a = c; b = d; clase = 'b-brecha'; valor = dinero(Math.abs(dif)); }
+    const tono = f.tipo === 'brecha' ? ' brecha' : f.tipo === 'ajuste' ? '' : ' fuerte';
+    svg.append(el('text', {x: 0, y: top + 15, class: 'rotulo' + tono}, f.t.join(' ')));
+    svg.append(el('text', {x: W, y: top + 15, 'text-anchor': 'end', class: 'valor' + tono}, valor));
+    const xa = Math.min(x(a), x(b));
+    svg.append(el('rect', {x: xa - (f.tipo === 'brecha' ? 2 : 0), y: yb, width: Math.max(f.tipo === 'brecha' ? 5 : 2, Math.abs(x(b) - x(a))), height: 12, class: clase}));
+    if (corte && (f.tipo === 'saldo' || f.tipo === 'centro')) svg.append(el('path', {d: `M14 ${yb - 2} h5 l-4 16 h-5z`, class: 'corte'}));
+    const sig = filas[i + 1];
+    if (sig && f.tipo !== 'brecha' && sig.tipo !== 'brecha') {
+      const v = f.der ?? sig.izq;
+      const xx = Math.round(x(v)) + .5;
+      // La guía salta la línea de texto de la fila siguiente para no tapar las cifras
+      [[yb + 12, top + altoFila + 2], [top + altoFila + 20, yb + altoFila]].forEach(([y1, y2]) =>
+        svg.append(el('line', {x1: xx, x2: xx, y1, y2, class: 'conector'})));
+    }
+  });
+  return svg;
+}
+
+new ResizeObserver(() => { if (resultado && !resultado.sinSaldos && !$('#resultado').hidden) dibujarPuente(); }).observe($('#puenteLienzo'));
+
+// ---------------------------------------------------------------- detalle
+
 const TIPOS = {referencia: 'Por referencia', monto: 'Por monto y fecha', agrupado: 'Agrupado'};
+const PUNTEO = '<svg class="punteo" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7.5l3.2 3.2L12 3.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
 
 function pintarDetalle() {
-  $$('.pestanas button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.p === pestana)));
-  const linea = m => `<td>${fechaCorta(m.fecha)}</td><td class="ref">${esc(m.referencia)}</td><td>${esc(m.descripcion)}</td><td class="num ${m.monto < 0 ? 'neg' : ''}">${dinero(m.monto)}</td>`;
-  const pendientes = lista => lista.length ? `<table class="tabla"><thead><tr><th>Fecha</th><th>Ref.</th><th>Descripción</th><th class="num">Monto</th><th>Qué es</th></tr></thead><tbody>${
-    lista.map(m => `<tr>${linea(m)}<td><span class="motivo ${m.motivo.codigo}">${m.motivo.texto}</span></td></tr>`).join('')}</tbody></table>`
-    : '<p class="vacio">No hay nada pendiente de este lado.</p>';
-  if (pestana === 'banco') $('#detalle').innerHTML = `<p class="ayuda">Están en el extracto y no en libros. Normalmente hay que registrarlos en la contabilidad.</p>${pendientes(resultado.pendientesBanco)}`;
-  else if (pestana === 'libro') $('#detalle').innerHTML = `<p class="ayuda">Están en libros y el banco todavía no los refleja. Se esperan en el próximo extracto.</p>${pendientes(resultado.pendientesLibro)}`;
-  else $('#detalle').innerHTML = `<div class="pares">${resultado.pares.map(p => `
-    <div class="par">
-      <div class="par-cab"><span class="tipo ${p.tipo}">${TIPOS[p.tipo]}</span>${p.dias ? `<span>${p.dias} día${p.dias > 1 ? 's' : ''} de diferencia</span>` : '<span>mismo día</span>'}<b class="num">${dinero(p.monto)}</b></div>
-      <table class="tabla mini"><tbody>
-        ${p.banco.map(m => `<tr><th>Banco</th>${linea(m)}</tr>`).join('')}
-        ${p.libro.map(m => `<tr><th>Libros</th>${linea(m)}</tr>`).join('')}
-      </tbody></table>
-    </div>`).join('')}</div>`;
+  $$('.pestanas [role=tab]').forEach(b => {
+    const activa = b.dataset.p === pestana;
+    b.setAttribute('aria-selected', String(activa));
+    b.tabIndex = activa ? 0 : -1;
+    if (activa) $('#detalle').setAttribute('aria-labelledby', b.id);
+  });
+  const pendientes = (lista, ayuda) => {
+    if (!lista.length) return `<p class="ayuda">${ayuda}</p><p class="vacio">No hay nada pendiente de este lado.</p>`;
+    const total = lista.reduce((s, m) => s + m.monto, 0);
+    return `<p class="ayuda">${ayuda}</p><div class="tabla-envoltura"><table class="tabla pendientes">
+      <thead><tr><th class="c-fecha">Fecha</th><th class="c-ref">Ref.</th><th>Descripción</th><th class="c-motivo">Qué es</th><th class="num">Monto</th></tr></thead>
+      <tbody>${lista.map(m => `<tr>
+        <td class="c-fecha">${fechaCorta(m.fecha)}</td><td class="c-ref">${esc(m.referencia)}</td>
+        <td class="c-desc">${esc(m.descripcion)}</td><td class="c-motivo">${esc(m.motivo.texto)}</td>
+        <td class="num">${monto(m.monto)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="4">Total, ${plural(lista.length, 'partida', 'partidas')}</td><td class="num">${monto(total)}</td></tr></tfoot>
+    </table></div>`;
+  };
+  if (pestana === 'banco') $('#detalle').innerHTML = pendientes(resultado.pendientesBanco, 'Están en el extracto y no en libros. Normalmente hay que registrarlos en la contabilidad.');
+  else if (pestana === 'libro') $('#detalle').innerHTML = pendientes(resultado.pendientesLibro, 'Están en libros y el banco todavía no los refleja. Se esperan en el próximo extracto.');
+  else {
+    const movs = lista => lista.map(m => `<span class="mov"><span class="c-fecha">${fechaCorta(m.fecha).slice(0, 5)}</span> ${esc(m.descripcion)}${lista.length > 1 ? ` <span class="parcial">${monto(m.monto)}</span>` : ''}</span>`).join('');
+    $('#detalle').innerHTML = !resultado.pares.length ? '<p class="vacio">Ningún movimiento se pudo cruzar. Revisa las columnas y la tolerancia de fechas.</p>'
+      : `<p class="ayuda">Cada línea es un cruce entre el extracto y el mayor. Los agrupados juntan varios movimientos de un lado.</p>
+      <div class="tabla-envoltura"><table class="tabla pares">
+      <thead><tr><th class="c-cruce">Cruce</th><th>En el banco</th><th>En libros</th><th class="num">Monto</th></tr></thead>
+      <tbody>${resultado.pares.map(p => `<tr>
+        <td class="c-cruce"><div class="cruce">${PUNTEO}<span>${TIPOS[p.tipo]}<small>${p.dias ? plural(p.dias, 'día', 'días') + ' de diferencia' : 'mismo día'}</small></span></div></td>
+        <td class="c-banco" data-lado="Banco">${movs(p.banco)}</td>
+        <td class="c-libro" data-lado="Libros">${movs(p.libro)}</td>
+        <td class="num">${monto(p.monto)}</td></tr>`).join('')}</tbody>
+    </table></div>`;
+  }
 }
-$$('.pestanas button').forEach(b => b.onclick = () => { pestana = b.dataset.p; pintarDetalle(); });
+const pestanas = $$('.pestanas [role=tab]');
+pestanas.forEach((b, i) => {
+  b.onclick = () => { pestana = b.dataset.p; pintarDetalle(); };
+  b.onkeydown = e => {
+    const paso = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+    if (!paso) return;
+    const sig = pestanas[(i + paso + pestanas.length) % pestanas.length];
+    pestana = sig.dataset.p; pintarDetalle(); sig.focus();
+  };
+});
 
 $('#exportar').onclick = () => {
   const a = document.createElement('a');

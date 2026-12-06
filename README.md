@@ -16,9 +16,9 @@ Cruza el **extracto del banco** con el **mayor de la cuenta Bancos**, encuentra 
    - **por monto y fecha**: dentro de la tolerancia de días, primero los más cercanos y con descripción más parecida, así dos nóminas iguales no se cruzan entre sí;
    - **agrupados**: un depósito del banco que en libros son varios cobros, o una transferencia que el banco partió en dos.
 3. **Explica cada pendiente**: comisiones, IVA de comisiones e impuestos debitados, intereses, cobros que no se registraron, cheques girados y no cobrados, depósitos en tránsito.
-4. **Arma el estado de conciliación** con los saldos finales y dice si cuadra al centavo. Si no cuadra, muestra la diferencia que los pendientes no explican.
+4. **Arma el estado de conciliación** con los saldos finales y dice si cuadra al centavo. Si no cuadra, muestra la diferencia que los pendientes no explican. Un gráfico de puente lleva cada saldo, ajuste por ajuste, hasta el saldo conciliado.
 5. **Avisa de posibles errores de digitación**: montos con dos cifras invertidas (456,30 contra 465,30) o con un cero de más.
-6. Exporta el resultado a CSV para Excel e imprime el estado.
+6. Exporta el resultado a CSV para Excel e imprime el estado en una hoja, con espacio para las firmas de quien elabora y quien revisa.
 
 <p>
   <img src="docs/capturas/archivos.jpg" width="66%" alt="Archivos cargados y columnas reconocidas">
@@ -30,7 +30,7 @@ Cruza el **extracto del banco** con el **mayor de la cuenta Bancos**, encuentra 
 | Parte | Tecnología |
 |---|---|
 | Motor | [`public/motor.js`](public/motor.js): JavaScript sin dependencias, el mismo archivo en el navegador y en Node |
-| Interfaz | HTML, CSS y JavaScript sin frameworks ni compilación |
+| Interfaz | HTML, CSS y JavaScript sin frameworks ni compilación; tipografías Archivo y Source Serif 4 (OFL) servidas desde `public/fonts/` |
 | Excel | SheetJS, que se descarga solo cuando subes un .xlsx |
 | Pruebas | `node:test`, en GitHub Actions con Node 20 y 22 |
 | Publicación | Cloudflare Pages, como sitio estático |

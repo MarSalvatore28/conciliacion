@@ -5,89 +5,118 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Conciliación bancaria</title>
 <meta name="description" content="Cruza el extracto del banco con el mayor contable, encuentra lo que falta registrar y arma el estado de conciliación. Los archivos no salen de tu navegador.">
-<meta name="theme-color" content="#1f3b33">
+<meta name="theme-color" content="#ffffff">
 <link rel="icon" href="icono.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
 <header class="cab">
-  <div class="envoltura">
-    <div class="marca">
-      <span class="sello" aria-hidden="true">⇄</span>
-      <div>
-        <h1>Conciliación bancaria</h1>
-        <p>Cruza el extracto del banco con el mayor contable y explica la diferencia entre los dos saldos.</p>
-      </div>
-    </div>
-    <p class="privado"><b>Tus archivos no salen de tu navegador.</b> Todo se calcula en esta página; no hay servidor que los reciba.</p>
+  <div class="envoltura cab-fila">
+    <a class="marca" href="./"><img src="icono.svg" alt="" width="28" height="28">Conciliación bancaria</a>
+    <p class="privado">Los archivos no salen de tu navegador: todo se calcula en esta página.</p>
   </div>
 </header>
 
 <main class="envoltura">
-  <section class="hoja" id="subida" aria-labelledby="t1">
-    <div class="hoja-cab">
-      <h2 id="t1">1. Sube los dos archivos</h2>
-      <button class="boton claro" id="usarEjemplo">Usar el ejemplo</button>
+  <section class="bloque" id="subida" aria-labelledby="t1">
+    <div class="entrada">
+      <div>
+        <h1 id="t1">Extracto contra mayor</h1>
+        <p class="lead">Sube el extracto del banco y el mayor de la cuenta Bancos. Las columnas se reconocen solas; corrígelas si alguna quedó mal.</p>
+      </div>
+      <div class="ejemplo">
+        <button class="boton" id="usarEjemplo" type="button">Usar el ejemplo</button>
+        <p>Noviembre de una ferretería ficticia: 20 movimientos del banco y 17 del mayor.</p>
+      </div>
     </div>
-    <p class="ayuda">CSV o Excel. Las columnas se reconocen solas; si alguna quedó mal, cámbiala en la lista.</p>
-    <div class="dos">
+
+    <div class="lados">
       <div class="archivo" id="cajaBanco" data-lado="banco">
-        <h3>Extracto del banco</h3>
+        <h2>Extracto del banco</h2>
         <label class="soltar">
-          <input type="file" accept=".csv,.txt,.xlsx,.xls" hidden>
-          <span>Arrastra el archivo aquí o <u>elígelo</u></span>
+          <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls">
+          <svg class="hoja-icono" viewBox="0 0 32 40" aria-hidden="true"><path d="M1 1h21l9 9v29H1z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M22 1v9h9M7 18h18M7 24h18M7 30h11" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
+          <span class="soltar-texto"><b>Arrastra el extracto aquí</b> o <u>elígelo en tu equipo</u></span>
+          <span class="soltar-nota">CSV, TXT o Excel</span>
         </label>
+        <p class="error" data-error role="alert"></p>
         <div class="detalle-archivo" hidden></div>
       </div>
       <div class="archivo" id="cajaLibro" data-lado="libro">
-        <h3>Mayor de la cuenta Bancos</h3>
+        <h2>Mayor de la cuenta Bancos</h2>
         <label class="soltar">
-          <input type="file" accept=".csv,.txt,.xlsx,.xls" hidden>
-          <span>Arrastra el archivo aquí o <u>elígelo</u></span>
+          <input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls">
+          <svg class="hoja-icono" viewBox="0 0 32 40" aria-hidden="true"><path d="M1 1h21l9 9v29H1z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M22 1v9h9M7 18h18M7 24h18M7 30h11" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
+          <span class="soltar-texto"><b>Arrastra el mayor aquí</b> o <u>elígelo en tu equipo</u></span>
+          <span class="soltar-nota">CSV, TXT o Excel</span>
         </label>
+        <p class="error" data-error role="alert"></p>
         <div class="detalle-archivo" hidden></div>
       </div>
     </div>
+
     <div class="opciones">
-      <label>Tolerancia de fechas
-        <select id="dias"><option value="0">el mismo día</option><option value="1">1 día</option><option value="2">2 días</option>
+      <label class="campo">Tolerancia de fechas
+        <select id="dias"><option value="0">El mismo día</option><option value="1">1 día</option><option value="2">2 días</option>
           <option value="3" selected>3 días</option><option value="5">5 días</option><option value="7">7 días</option></select>
       </label>
-      <label class="check"><input type="checkbox" id="agrupar" checked> Juntar movimientos (un depósito = varios cobros)</label>
-      <button class="boton" id="conciliar" disabled>Conciliar</button>
+      <label class="check"><input type="checkbox" id="agrupar" checked> Juntar movimientos: un depósito puede ser varios cobros</label>
+      <div class="accion">
+        <p class="pista" id="pista">Carga los dos archivos para conciliar.</p>
+        <button class="boton" id="conciliar" type="button" disabled>Conciliar</button>
+      </div>
     </div>
-    <p class="error" id="error"></p>
+    <p class="error" id="error" role="alert"></p>
   </section>
 
   <div id="resultado" hidden>
-    <section class="cifras" id="cifras" aria-label="Resumen"></section>
-
-    <section class="hoja" aria-labelledby="t2">
-      <div class="hoja-cab">
-        <h2 id="t2">2. Estado de conciliación</h2>
-        <div class="acciones">
-          <button class="boton claro" id="exportar">Descargar CSV</button>
-          <button class="boton claro" id="imprimir">Imprimir</button>
+    <section class="bloque hallazgo" id="hallazgo" aria-labelledby="titular" tabindex="-1">
+      <p class="aviso" id="aviso" hidden>Cambiaste datos después de conciliar. <button type="button" class="enlace" id="reconciliar">Volver a conciliar</button></p>
+      <div class="hallazgo-fila">
+        <div class="hallazgo-texto">
+          <p class="fecha-corte" id="corte"></p>
+          <h2 class="titular" id="titular"></h2>
+          <p class="lead" id="bajada"></p>
+          <dl class="cinta" id="cinta"></dl>
+          <div class="acciones">
+            <button class="boton claro" id="imprimir" type="button">Imprimir el estado</button>
+            <button class="boton claro" id="exportar" type="button">Descargar CSV</button>
+          </div>
         </div>
+        <figure class="puente" id="puente">
+          <figcaption>De cada saldo al saldo conciliado</figcaption>
+          <div class="puente-lienzo" id="puenteLienzo"></div>
+        </figure>
       </div>
-      <div class="estado" id="estado"></div>
-      <div id="sugerencias"></div>
     </section>
 
-    <section class="hoja" aria-labelledby="t3">
-      <h2 id="t3">3. Detalle</h2>
-      <div class="pestanas" role="tablist">
-        <button role="tab" data-p="banco" aria-selected="true">Pendientes del banco <span id="nBanco"></span></button>
-        <button role="tab" data-p="libro" aria-selected="false">Pendientes de libros <span id="nLibro"></span></button>
-        <button role="tab" data-p="pares" aria-selected="false">Conciliados <span id="nPares"></span></button>
+    <section class="bloque documento" aria-labelledby="t2">
+      <header class="doc-cab">
+        <h2 id="t2">Estado de conciliación bancaria</h2>
+        <p id="docFuente"></p>
+      </header>
+      <div class="estado" id="estado"></div>
+      <div id="sugerencias"></div>
+      <div class="firmas" aria-hidden="true"><span>Elaborado por</span><span>Revisado por</span><span>Fecha</span></div>
+    </section>
+
+    <section class="bloque" aria-labelledby="t3">
+      <h2 id="t3">Detalle</h2>
+      <div class="pestanas" role="tablist" aria-labelledby="t3">
+        <button role="tab" id="tab-banco" data-p="banco" aria-selected="true" aria-controls="detalle">Pendientes del banco <span class="cuenta" id="nBanco"></span></button>
+        <button role="tab" id="tab-libro" data-p="libro" aria-selected="false" aria-controls="detalle" tabindex="-1">Pendientes de libros <span class="cuenta" id="nLibro"></span></button>
+        <button role="tab" id="tab-pares" data-p="pares" aria-selected="false" aria-controls="detalle" tabindex="-1">Conciliados <span class="cuenta" id="nPares"></span></button>
       </div>
-      <div id="detalle"></div>
+      <div id="detalle" role="tabpanel" aria-labelledby="tab-banco"></div>
     </section>
   </div>
 </main>
 
 <footer class="pie envoltura">
-  Hecho por <a href="https://marsalvatore28.github.io/MarSalvatore28/">Marlo Valle</a> · <a href="https://github.com/MarSalvatore28/conciliacion">Código</a>
+  <span>Hecho por <a href="https://marsalvatore28.github.io/MarSalvatore28/">Marlo Valle</a></span>
+  <a href="https://github.com/MarSalvatore28/conciliacion">Código</a>
 </footer>
 <script type="module" src="app.js"></script>
 </body>
